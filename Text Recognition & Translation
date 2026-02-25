@@ -1,0 +1,172 @@
+import 'dart:io';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import 'package:http/http.dart' as http;
+
+void main() => runApp(const MyApp());
+
+class MyApp extends StatelessWidget {
+  const MyApp({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return const MaterialApp(
+      home: TextRecognitionTranslationPage(),
+    );
+  }
+}
+
+class TextRecognitionTranslationPage extends StatefulWidget {
+  const TextRecognitionTranslationPage({super.key});
+
+  @override
+  State<TextRecognitionTranslationPage> createState() =>
+      _TextRecognitionTranslationPageState();
+}
+
+class _TextRecognitionTranslationPageState
+    extends State<TextRecognitionTranslationPage> {
+  final ImagePicker _picker = ImagePicker();
+  final textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
+
+  File? _image;
+  String _recognizedText = '';
+  String _translatedText = '';
+  bool _isProcessing = false;
+
+  final String googleApiKey = 'YOUR_GOOGLE_TRANSLATE_API_KEY';
+
+  Future<void> _pickImage() async {
+    final pickedImage =
+        await _picker.pickImage(source: ImageSource.gallery, imageQuality: 80);
+    if (pickedImage != null) {
+      setState(() {
+        _image = File(pickedImage.path);
+        _recognizedText = '';
+        _translatedText = '';
+      });
+      await _processImage(InputImage.fromFile(_image!));
+    }
+  }
+
+  Future<void> _processImage(InputImage inputImage) async {
+    setState(() {
+      _isProcessing = true;
+    });
+
+    try {
+      final RecognizedText recognizedText =
+          await textRecognizer.processImage(inputImage);
+
+      String text = recognizedText.text;
+      if (text.isEmpty) {
+        setState(() {
+          _recognizedText = 'No text found in the image.';
+          _translatedText = '';
+          _isProcessing = false;
+        });
+        return;
+      }
+
+      setState(() {
+        _recognizedText = text;
+      });
+
+      // Translate to target language, e.g., Spanish ('es')
+      String translation = await _translateText(text, 'es');
+
+      setState(() {
+        _translatedText = translation;
+      });
+    } catch (e) {
+      setState(() {
+        _recognizedText = 'Failed to recognize text.';
+        _translatedText = '';
+      });
+    } finally {
+      setState(() {
+        _isProcessing = false;
+      });
+    }
+  }
+
+  Future<String> _translateText(String text, String targetLanguage) async {
+    final url =
+        Uri.parse('https://translation.googleapis.com/language/translate/v2');
+    final response = await http.post(url, body: {
+      'q': text,
+      'target': targetLanguage,
+      'key': googleApiKey,
+    });
+
+    if (response.statusCode == 200) {
+      final data = json.decode(response.body);
+      final translated = data['data']['translations'][0]['translatedText'];
+      return translated;
+    } else {
+      return 'Translation failed';
+    }
+  }
+
+  @override
+  void dispose() {
+    textRecognizer.close();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Text Recognition & Translation'),
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          children: [
+            ElevatedButton(
+              onPressed: _isProcessing ? null : _pickImage,
+              child: const Text('Pick Image from Gallery'),
+            ),
+            const SizedBox(height: 20),
+            if (_image != null)
+              Image.file(
+                _image!,
+                height: 250,
+                fit: BoxFit.contain,
+              ),
+            const SizedBox(height: 20),
+            if (_isProcessing) const CircularProgressIndicator(),
+            if (!_isProcessing && _recognizedText.isNotEmpty)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Recognized Text:',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(_recognizedText),
+                  const SizedBox(height: 20),
+                  const Text(
+                    'Translated Text:',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(_translatedText),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
